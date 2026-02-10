@@ -4,6 +4,7 @@ import base64
 from io import BytesIO
 from PIL import Image
 import plotly.graph_objects as go
+import streamlit as st
 
 
 def latlon_to_meters(lat, lon, origin_lat, origin_lon):
@@ -18,6 +19,88 @@ def meters_to_latlon(x, y, origin_lat, origin_lon):
     lat = origin_lat + (y / 111000)
     lon = origin_lon + (x / (111000 * math.cos(math.radians(origin_lat))))
     return lat, lon
+
+
+def rotate_point(x, y, angle_deg, cx, cy):
+    """Rotate a point (x,y) around center (cx,cy) by angle_deg degrees."""
+    if angle_deg == 0:
+        return x, y
+    rad = math.radians(angle_deg)
+    cos_a = math.cos(rad)
+    sin_a = math.sin(rad)
+    dx = x - cx
+    dy = y - cy
+    rx = cx + dx * cos_a - dy * sin_a
+    ry = cy + dx * sin_a + dy * cos_a
+    return rx, ry
+
+
+def rotate_points(xs, ys, angle_deg, cx, cy):
+    """Rotate lists of x,y coordinates around center (cx,cy) by angle_deg degrees."""
+    if angle_deg == 0:
+        return xs, ys
+    rad = math.radians(angle_deg)
+    cos_a = math.cos(rad)
+    sin_a = math.sin(rad)
+    rxs = []
+    rys = []
+    for x, y in zip(xs, ys):
+        dx = x - cx
+        dy = y - cy
+        rxs.append(cx + dx * cos_a - dy * sin_a)
+        rys.append(cy + dx * sin_a + dy * cos_a)
+    return rxs, rys
+
+
+def get_rotation_center(floor):
+    """Get the center point of a floor plan for rotation."""
+    bounds = get_geojson_bounds(floor)
+    if bounds:
+        cx = (bounds['min_x'] + bounds['max_x']) / 2
+        cy = (bounds['min_y'] + bounds['max_y']) / 2
+        return cx, cy
+    return float(floor.width_meters) / 2, float(floor.height_meters) / 2
+
+
+def render_rotation_controls(key_prefix, t_func=None):
+    """Render rotation controls (step buttons + slider) and return the current angle.
+    
+    Args:
+        key_prefix: Unique prefix for session state keys (e.g., 'gateways', 'planning')
+        t_func: Translation function, takes a key and returns translated string
+    
+    Returns:
+        Current rotation angle in degrees
+    """
+    state_key = f"rotation_{key_prefix}"
+    if state_key not in st.session_state:
+        st.session_state[state_key] = 0
+
+    label_rotate = "Rotate Floor Plan" if not t_func else t_func("rotate_floor_plan")
+    label_reset = "Reset" if not t_func else t_func("rotation_reset")
+    label_custom = "Custom angle" if not t_func else t_func("rotation_custom")
+
+    with st.expander(f"🔄 {label_rotate}", expanded=False):
+        step_cols = st.columns(8)
+        steps = [0, 45, 90, 135, 180, 225, 270, 315]
+        for i, angle in enumerate(steps):
+            with step_cols[i]:
+                label = f"{angle}°" if angle > 0 else label_reset
+                if st.button(label, key=f"{key_prefix}_rot_{angle}", use_container_width=True):
+                    st.session_state[state_key] = angle
+                    st.rerun()
+
+        current = st.session_state[state_key]
+        new_angle = st.slider(
+            label_custom,
+            min_value=0, max_value=359, value=current, step=1,
+            key=f"{key_prefix}_rot_slider"
+        )
+        if new_angle != current:
+            st.session_state[state_key] = new_angle
+            st.rerun()
+
+    return st.session_state[state_key]
 
 
 def get_geojson_bounds(floor):
@@ -183,7 +266,25 @@ def render_polygon_ring(fig, ring_coords, floor, props, convert_coords=True):
         )
 
 
-def render_geojson_floor_plan(fig, floor, show_room_labels=True):
+def _convert_coord(c, has_origin, floor):
+    """Convert a single GeoJSON coordinate to meters."""
+    if has_origin:
+        return latlon_to_meters(c[1], c[0], floor.origin_lat, floor.origin_lon)
+    return c[0], c[1]
+
+
+def _extract_coords(coord_list, has_origin, floor):
+    """Extract and convert a list of GeoJSON coordinates to x,y lists."""
+    xs, ys = [], []
+    for c in coord_list:
+        if len(c) >= 2:
+            x, y = _convert_coord(c, has_origin, floor)
+            xs.append(x)
+            ys.append(y)
+    return xs, ys
+
+
+def render_geojson_floor_plan(fig, floor, show_room_labels=True, rotation_angle=0, rotation_center=None):
     """Render GeoJSON floor plan as Plotly traces in meter coordinates.
     
     Handles all geometry types: Point, LineString, Polygon, MultiPolygon, etc.
@@ -197,6 +298,10 @@ def render_geojson_floor_plan(fig, floor, show_room_labels=True):
         rendered_any = False
         has_origin = floor.origin_lat and floor.origin_lon
         
+        if rotation_angle != 0 and rotation_center is None:
+            rotation_center = get_rotation_center(floor)
+        cx, cy = rotation_center if rotation_center else (0, 0)
+        
         for feature in geojson_data.get('features', []):
             props = feature.get('properties', {})
             geom = feature.get('geometry', {})
@@ -206,18 +311,9 @@ def render_geojson_floor_plan(fig, floor, show_room_labels=True):
             if geometry_type == 'Polygon':
                 rings = geom.get('coordinates', [])
                 if rings:
-                    coords = rings[0]
-                    xs = []
-                    ys = []
-                    
-                    for c in coords:
-                        if len(c) >= 2:
-                            if has_origin:
-                                x, y = latlon_to_meters(c[1], c[0], floor.origin_lat, floor.origin_lon)
-                            else:
-                                x, y = c[0], c[1]
-                            xs.append(x)
-                            ys.append(y)
+                    xs, ys = _extract_coords(rings[0], has_origin, floor)
+                    if rotation_angle != 0 and xs:
+                        xs, ys = rotate_points(xs, ys, rotation_angle, cx, cy)
                     
                     if xs:
                         name = props.get('name', '')
@@ -261,18 +357,9 @@ def render_geojson_floor_plan(fig, floor, show_room_labels=True):
                 polygons = geom.get('coordinates', [])
                 for polygon in polygons:
                     if polygon:
-                        coords = polygon[0]
-                        xs = []
-                        ys = []
-                        
-                        for c in coords:
-                            if len(c) >= 2:
-                                if has_origin:
-                                    x, y = latlon_to_meters(c[1], c[0], floor.origin_lat, floor.origin_lon)
-                                else:
-                                    x, y = c[0], c[1]
-                                xs.append(x)
-                                ys.append(y)
+                        xs, ys = _extract_coords(polygon[0], has_origin, floor)
+                        if rotation_angle != 0 and xs:
+                            xs, ys = rotate_points(xs, ys, rotation_angle, cx, cy)
                         
                         if xs:
                             fig.add_trace(go.Scatter(
@@ -290,16 +377,9 @@ def render_geojson_floor_plan(fig, floor, show_room_labels=True):
             elif geometry_type == 'LineString':
                 coords = geom.get('coordinates', [])
                 if coords:
-                    xs = []
-                    ys = []
-                    for c in coords:
-                        if len(c) >= 2:
-                            if has_origin:
-                                x, y = latlon_to_meters(c[1], c[0], floor.origin_lat, floor.origin_lon)
-                            else:
-                                x, y = c[0], c[1]
-                            xs.append(x)
-                            ys.append(y)
+                    xs, ys = _extract_coords(coords, has_origin, floor)
+                    if rotation_angle != 0 and xs:
+                        xs, ys = rotate_points(xs, ys, rotation_angle, cx, cy)
                     
                     if xs:
                         wall_type = props.get('subType', 'inner')
@@ -319,16 +399,9 @@ def render_geojson_floor_plan(fig, floor, show_room_labels=True):
                 lines = geom.get('coordinates', [])
                 for line_coords in lines:
                     if line_coords:
-                        xs = []
-                        ys = []
-                        for c in line_coords:
-                            if len(c) >= 2:
-                                if has_origin:
-                                    x, y = latlon_to_meters(c[1], c[0], floor.origin_lat, floor.origin_lon)
-                                else:
-                                    x, y = c[0], c[1]
-                                xs.append(x)
-                                ys.append(y)
+                        xs, ys = _extract_coords(line_coords, has_origin, floor)
+                        if rotation_angle != 0 and xs:
+                            xs, ys = rotate_points(xs, ys, rotation_angle, cx, cy)
                         
                         if xs:
                             fig.add_trace(go.Scatter(
@@ -376,7 +449,37 @@ def render_image_floor_plan(fig, floor):
         return False
 
 
-def create_floor_plan_figure(floor, show_room_labels=True):
+def _compute_rotated_ranges(floor, rotation_angle, rotation_center):
+    """Compute axis ranges that fit the rotated floor plan."""
+    w = float(floor.width_meters)
+    h = float(floor.height_meters)
+    cx, cy = rotation_center
+    
+    corners = [(0, 0), (w, 0), (w, h), (0, h)]
+    rxs, rys = [], []
+    for x, y in corners:
+        rx, ry = rotate_point(x, y, rotation_angle, cx, cy)
+        rxs.append(rx)
+        rys.append(ry)
+    
+    bounds = get_geojson_bounds(floor)
+    if bounds:
+        geojson_corners = [
+            (bounds['min_x'], bounds['min_y']),
+            (bounds['max_x'], bounds['min_y']),
+            (bounds['max_x'], bounds['max_y']),
+            (bounds['min_x'], bounds['max_y'])
+        ]
+        for x, y in geojson_corners:
+            rx, ry = rotate_point(x, y, rotation_angle, cx, cy)
+            rxs.append(rx)
+            rys.append(ry)
+    
+    margin = max(w, h) * 0.05
+    return (min(rxs) - margin, max(rxs) + margin), (min(rys) - margin, max(rys) + margin)
+
+
+def create_floor_plan_figure(floor, show_room_labels=True, rotation_angle=0, rotation_center=None):
     """Create base figure with floor plan (image or GeoJSON).
     
     This is the main entry point for rendering floor plans.
@@ -386,26 +489,43 @@ def create_floor_plan_figure(floor, show_room_labels=True):
     
     has_floor_plan = False
     
-    if floor.floor_plan_image:
+    if rotation_angle != 0 and rotation_center is None:
+        rotation_center = get_rotation_center(floor)
+    
+    if floor.floor_plan_image and rotation_angle == 0:
         has_floor_plan = render_image_floor_plan(fig, floor)
     
     if floor.floor_plan_geojson:
-        geojson_rendered = render_geojson_floor_plan(fig, floor, show_room_labels)
+        geojson_rendered = render_geojson_floor_plan(
+            fig, floor, show_room_labels, rotation_angle, rotation_center)
         has_floor_plan = has_floor_plan or geojson_rendered
     
     if not has_floor_plan:
-        fig.add_shape(
-            type="rect",
-            x0=0, y0=0,
-            x1=float(floor.width_meters), y1=float(floor.height_meters),
+        corners_x = [0, float(floor.width_meters), float(floor.width_meters), 0, 0]
+        corners_y = [0, 0, float(floor.height_meters), float(floor.height_meters), 0]
+        if rotation_angle != 0 and rotation_center:
+            corners_x, corners_y = rotate_points(
+                corners_x, corners_y, rotation_angle, rotation_center[0], rotation_center[1])
+        fig.add_trace(go.Scatter(
+            x=corners_x, y=corners_y,
+            mode='lines',
             line=dict(color="#2e5cbf", width=2),
-            fillcolor="rgba(46, 92, 191, 0.05)"
-        )
+            fill='toself',
+            fillcolor="rgba(46, 92, 191, 0.05)",
+            showlegend=False,
+            hoverinfo='skip'
+        ))
+    
+    if rotation_angle != 0 and rotation_center:
+        x_range, y_range = _compute_rotated_ranges(floor, rotation_angle, rotation_center)
+    else:
+        x_range = [0, float(floor.width_meters)]
+        y_range = [0, float(floor.height_meters)]
     
     fig.update_layout(
         xaxis=dict(
             title="X (meters)",
-            range=[0, float(floor.width_meters)],
+            range=list(x_range),
             scaleanchor="y",
             scaleratio=1,
             showgrid=True,
@@ -413,7 +533,7 @@ def create_floor_plan_figure(floor, show_room_labels=True):
         ),
         yaxis=dict(
             title="Y (meters)",
-            range=[0, float(floor.height_meters)],
+            range=list(y_range),
             showgrid=True,
             gridcolor='rgba(0,0,0,0.1)'
         ),
@@ -425,17 +545,9 @@ def create_floor_plan_figure(floor, show_room_labels=True):
     return fig, has_floor_plan
 
 
-def render_zone_polygon(fig, coords, name, color='#2e5cbf', opacity=0.2, show_label=True):
-    """Render a zone polygon on the figure.
-    
-    Args:
-        fig: Plotly figure
-        coords: List of [x, y] coordinate pairs in meters
-        name: Zone name
-        color: Zone color (hex)
-        opacity: Fill opacity
-        show_label: Whether to show the zone name label
-    """
+def render_zone_polygon(fig, coords, name, color='#2e5cbf', opacity=0.2, show_label=True,
+                        rotation_angle=0, rotation_center=None):
+    """Render a zone polygon on the figure."""
     if not coords:
         return
     
@@ -445,6 +557,9 @@ def render_zone_polygon(fig, coords, name, color='#2e5cbf', opacity=0.2, show_la
     if xs[0] != xs[-1] or ys[0] != ys[-1]:
         xs.append(xs[0])
         ys.append(ys[0])
+    
+    if rotation_angle != 0 and rotation_center:
+        xs, ys = rotate_points(xs, ys, rotation_angle, rotation_center[0], rotation_center[1])
     
     try:
         r, g, b = int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
@@ -474,14 +589,8 @@ def render_zone_polygon(fig, coords, name, color='#2e5cbf', opacity=0.2, show_la
         )
 
 
-def render_gateways(fig, gateways, gateway_status=None):
-    """Render gateways on the figure with status-based colors.
-    
-    Args:
-        fig: Plotly figure
-        gateways: List of Gateway objects
-        gateway_status: Optional dict of gateway_id -> status ('active', 'connected', 'offline')
-    """
+def render_gateways(fig, gateways, gateway_status=None, rotation_angle=0, rotation_center=None):
+    """Render gateways on the figure with status-based colors."""
     for gw in gateways:
         status = gateway_status.get(gw.id, 'connected') if gateway_status else 'connected'
         
@@ -495,9 +604,13 @@ def render_gateways(fig, gateways, gateway_status=None):
             color = 'blue'
             symbol = 'square'
         
+        gx, gy = float(gw.x_position), float(gw.y_position)
+        if rotation_angle != 0 and rotation_center:
+            gx, gy = rotate_point(gx, gy, rotation_angle, rotation_center[0], rotation_center[1])
+        
         fig.add_trace(go.Scatter(
-            x=[float(gw.x_position)],
-            y=[float(gw.y_position)],
+            x=[gx],
+            y=[gy],
             mode='markers+text',
             marker=dict(size=12, color=color, symbol=symbol),
             text=[gw.name],
@@ -507,23 +620,21 @@ def render_gateways(fig, gateways, gateway_status=None):
         ))
 
 
-def render_beacons(fig, beacon_positions, show_labels=True):
-    """Render beacon positions on the figure.
-    
-    Args:
-        fig: Plotly figure
-        beacon_positions: Dict of beacon_name -> {'x': x, 'y': y, 'accuracy': acc}
-        show_labels: Whether to show beacon name labels
-    """
+def render_beacons(fig, beacon_positions, show_labels=True, rotation_angle=0, rotation_center=None):
+    """Render beacon positions on the figure."""
     colors = ['#e74c3c', '#27ae60', '#f39c12', '#9b59b6', '#00bcd4', '#e91e63']
     
     for idx, (beacon_name, pos) in enumerate(beacon_positions.items()):
         color = colors[idx % len(colors)]
         accuracy = pos.get('accuracy', 1.0)
         
+        bx, by = pos['x'], pos['y']
+        if rotation_angle != 0 and rotation_center:
+            bx, by = rotate_point(bx, by, rotation_angle, rotation_center[0], rotation_center[1])
+        
         fig.add_trace(go.Scatter(
-            x=[pos['x']],
-            y=[pos['y']],
+            x=[bx],
+            y=[by],
             mode='markers+text' if show_labels else 'markers',
             marker=dict(size=12, color=color),
             text=[beacon_name] if show_labels else None,

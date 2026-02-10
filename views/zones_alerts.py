@@ -8,6 +8,7 @@ import base64
 import json
 import math
 from utils.mqtt_publisher import get_mqtt_publisher
+from utils.geojson_renderer import rotate_points, rotate_point, render_rotation_controls, get_rotation_center, latlon_to_meters as geojson_latlon_to_meters
 
 
 def point_in_zone(x, y, zone):
@@ -95,13 +96,17 @@ def get_geojson_bounds(floor):
     return None
 
 
-def render_geojson_floor_plan(fig, floor):
+def render_geojson_floor_plan(fig, floor, rotation_angle=0, rotation_center=None):
     """Render GeoJSON floor plan as Plotly traces in meter coordinates"""
     if not floor.floor_plan_geojson or not floor.origin_lat or not floor.origin_lon:
         return False
     
     try:
         geojson_data = json.loads(floor.floor_plan_geojson)
+        
+        if rotation_angle != 0 and rotation_center is None:
+            rotation_center = get_rotation_center(floor)
+        cx, cy = rotation_center if rotation_center else (0, 0)
         
         for feature in geojson_data.get('features', []):
             props = feature.get('properties', {})
@@ -118,6 +123,9 @@ def render_geojson_floor_plan(fig, floor):
                         x, y = latlon_to_meters(lat, lon, float(floor.origin_lat), float(floor.origin_lon))
                         xs.append(x)
                         ys.append(y)
+                    
+                    if rotation_angle != 0 and xs:
+                        xs, ys = rotate_points(xs, ys, rotation_angle, cx, cy)
                     
                     name = props.get('name', 'Unnamed')
                     
@@ -154,6 +162,9 @@ def render_geojson_floor_plan(fig, floor):
                         xs.append(x)
                         ys.append(y)
                     
+                    if rotation_angle != 0 and xs:
+                        xs, ys = rotate_points(xs, ys, rotation_angle, cx, cy)
+                    
                     wall_type = props.get('subType', 'inner')
                     line_width = 2 if wall_type == 'outer' else 1
                     
@@ -171,11 +182,14 @@ def render_geojson_floor_plan(fig, floor):
         return False
 
 
-def get_zones_figure(floor, zones, gateways_data, beacon_positions=None, editable=False, new_zone=None, bounds=None):
+def get_zones_figure(floor, zones, gateways_data, beacon_positions=None, editable=False, new_zone=None, bounds=None, rotation_angle=0, rotation_center=None):
     """Create a plotly figure with floor plan, zones, and current positions"""
     
     fig = go.Figure()
     has_floor_plan = False
+    
+    if rotation_angle != 0 and rotation_center is None:
+        rotation_center = get_rotation_center(floor)
     
     if bounds is None:
         bounds = get_geojson_bounds(floor)
@@ -207,7 +221,7 @@ def get_zones_figure(floor, zones, gateways_data, beacon_positions=None, editabl
             pass
     
     if not has_floor_plan and floor.floor_plan_geojson:
-        has_floor_plan = render_geojson_floor_plan(fig, floor)
+        has_floor_plan = render_geojson_floor_plan(fig, floor, rotation_angle=rotation_angle, rotation_center=rotation_center)
     
     for zone in zones:
         # Check if zone is a CoverageZone (polygon) or Zone (rectangle)
@@ -218,6 +232,9 @@ def get_zones_figure(floor, zones, gateways_data, beacon_positions=None, editabl
                 if coords and len(coords) >= 3:
                     xs = [c[0] for c in coords] + [coords[0][0]]
                     ys = [c[1] for c in coords] + [coords[0][1]]
+                    
+                    if rotation_angle != 0 and rotation_center:
+                        xs, ys = rotate_points(xs, ys, rotation_angle, rotation_center[0], rotation_center[1])
                     
                     color = zone.color if zone.color else '#2e5cbf'
                     fig.add_trace(go.Scatter(
@@ -289,9 +306,12 @@ def get_zones_figure(floor, zones, gateways_data, beacon_positions=None, editabl
         )
     
     for gw in gateways_data:
+        gx, gy = gw['x'], gw['y']
+        if rotation_angle != 0 and rotation_center:
+            gx, gy = rotate_point(gx, gy, rotation_angle, rotation_center[0], rotation_center[1])
         fig.add_trace(go.Scatter(
-            x=[gw['x']],
-            y=[gw['y']],
+            x=[gx],
+            y=[gy],
             mode='markers',
             marker=dict(size=10, color='blue', symbol='square'),
             name=f"Gateway: {gw['name']}",
@@ -302,9 +322,12 @@ def get_zones_figure(floor, zones, gateways_data, beacon_positions=None, editabl
         colors = ['red', 'green', 'orange', 'purple', 'cyan', 'magenta']
         for idx, (beacon_name, pos) in enumerate(beacon_positions.items()):
             color = colors[idx % len(colors)]
+            bx, by = pos['x'], pos['y']
+            if rotation_angle != 0 and rotation_center:
+                bx, by = rotate_point(bx, by, rotation_angle, rotation_center[0], rotation_center[1])
             fig.add_trace(go.Scatter(
-                x=[pos['x']],
-                y=[pos['y']],
+                x=[bx],
+                y=[by],
                 mode='markers+text',
                 marker=dict(size=12, color=color),
                 text=[beacon_name],
@@ -610,6 +633,9 @@ def render_zone_management():
             st.markdown("#### Floor Plan Preview")
             st.caption("The dashed rectangle shows where your new zone will be placed")
             
+            rotation_angle = render_rotation_controls("zone_mgmt")
+            rot_center = get_rotation_center(floor) if rotation_angle != 0 else None
+            
             new_zone_preview = {
                 'x_min': x_min,
                 'y_min': y_min,
@@ -619,7 +645,7 @@ def render_zone_management():
                 'name': zone_name or "New Zone"
             }
             
-            fig = get_zones_figure(floor, existing_zones, gateways_data, new_zone=new_zone_preview, bounds=geojson_bounds)
+            fig = get_zones_figure(floor, existing_zones, gateways_data, new_zone=new_zone_preview, bounds=geojson_bounds, rotation_angle=rotation_angle, rotation_center=rot_center)
             st.plotly_chart(fig, use_container_width=True, key="zone_preview_chart")
             
             if existing_zones:
@@ -844,7 +870,10 @@ def render_live_monitoring():
             
             st.subheader(f"Zone Map: {floor.name or f'Floor {floor.floor_number}'}")
             
-            fig = get_zones_figure(floor, zones, gateways_data, beacon_positions)
+            rotation_angle = render_rotation_controls("zone_monitor")
+            rot_center = get_rotation_center(floor) if rotation_angle != 0 else None
+            
+            fig = get_zones_figure(floor, zones, gateways_data, beacon_positions, rotation_angle=rotation_angle, rotation_center=rot_center)
             st.plotly_chart(fig, use_container_width=True)
             
             st.subheader("Current Zone Occupancy")

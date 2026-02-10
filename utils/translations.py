@@ -170,6 +170,9 @@ TRANSLATIONS = {
         "signal_processor_stale": "Signal Processor: Stale",
         "signal_processor_stopped": "Signal Processor: Stopped",
         "signal_processor_not_init": "Signal Processor: Not initialized",
+        "rotate_floor_plan": "Rotate Floor Plan",
+        "rotation_reset": "Reset",
+        "rotation_custom": "Custom angle",
     },
     "de": {
         # Navigation
@@ -337,6 +340,9 @@ TRANSLATIONS = {
         "signal_processor_stale": "Signalverarbeitung: Veraltet",
         "signal_processor_stopped": "Signalverarbeitung: Gestoppt",
         "signal_processor_not_init": "Signalverarbeitung: Nicht initialisiert",
+        "rotate_floor_plan": "Grundriss drehen",
+        "rotation_reset": "Zurücksetzen",
+        "rotation_custom": "Benutzerdefinierter Winkel",
     },
     "fr": {
         # Navigation
@@ -504,6 +510,9 @@ TRANSLATIONS = {
         "signal_processor_stale": "Processeur de signal: Obsolète",
         "signal_processor_stopped": "Processeur de signal: Arrêté",
         "signal_processor_not_init": "Processeur de signal: Non initialisé",
+        "rotate_floor_plan": "Rotation du plan",
+        "rotation_reset": "Réinitialiser",
+        "rotation_custom": "Angle personnalisé",
     },
     "pl": {
         # Navigation
@@ -671,6 +680,9 @@ TRANSLATIONS = {
         "signal_processor_stale": "Procesor sygnału: Przestarzały",
         "signal_processor_stopped": "Procesor sygnału: Zatrzymany",
         "signal_processor_not_init": "Procesor sygnału: Nie zainicjowany",
+        "rotate_floor_plan": "Obróć plan piętra",
+        "rotation_reset": "Resetuj",
+        "rotation_custom": "Kąt niestandardowy",
     }
 }
 

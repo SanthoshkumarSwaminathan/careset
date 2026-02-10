@@ -10,6 +10,7 @@ import math
 import plotly.graph_objects as go
 from streamlit_plotly_events import plotly_events
 from utils.mqtt_handler import get_gateway_mqtt_activity
+from utils.geojson_renderer import rotate_points, rotate_point, render_rotation_controls, get_rotation_center
 
 
 def get_gateway_status(session, gateway_ids, timeout_minutes=2):
@@ -150,7 +151,7 @@ def extract_rooms_from_geojson(geojson_str):
     return rooms
 
 
-def create_floor_plan_figure(floor, gateways=None, rooms=None, for_click=False, gateway_statuses=None):
+def create_floor_plan_figure(floor, gateways=None, rooms=None, for_click=False, gateway_statuses=None, rotation_angle=0, rotation_center=None):
     """Create a Plotly figure showing the floor plan with rooms and gateways
     
     Args:
@@ -167,6 +168,23 @@ def create_floor_plan_figure(floor, gateways=None, rooms=None, for_click=False, 
     # Track bounds for click layer
     all_x = []
     all_y = []
+    
+    if rotation_angle != 0 and rotation_center is None and floor.floor_plan_geojson:
+        try:
+            _gj = json.loads(floor.floor_plan_geojson)
+            _ax, _ay = [], []
+            for _feat in _gj.get('features', []):
+                _g = _feat.get('geometry', {})
+                if _g.get('type') == 'Polygon':
+                    for _c in _g.get('coordinates', [[]])[0]:
+                        _ax.append(_c[0]); _ay.append(_c[1])
+                elif _g.get('type') == 'LineString':
+                    for _c in _g.get('coordinates', []):
+                        _ax.append(_c[0]); _ay.append(_c[1])
+            if _ax and _ay:
+                rotation_center = ((min(_ax) + max(_ax)) / 2, (min(_ay) + max(_ay)) / 2)
+        except:
+            pass
     
     if floor.floor_plan_geojson:
         try:
@@ -188,6 +206,8 @@ def create_floor_plan_figure(floor, gateways=None, rooms=None, for_click=False, 
                         lats = [c[1] for c in coords]
                         all_x.extend(lons)
                         all_y.extend(lats)
+                        if rotation_angle != 0 and rotation_center:
+                            lons, lats = rotate_points(lons, lats, rotation_angle, rotation_center[0], rotation_center[1])
                         name = props.get('name', 'Unnamed')
                         
                         fig.add_trace(go.Scatter(
@@ -203,6 +223,8 @@ def create_floor_plan_figure(floor, gateways=None, rooms=None, for_click=False, 
                         
                         center_lon = sum(lons) / len(lons)
                         center_lat = sum(lats) / len(lats)
+                        if rotation_angle != 0 and rotation_center:
+                            center_lon, center_lat = rotate_point(center_lon, center_lat, rotation_angle, rotation_center[0], rotation_center[1])
                         fig.add_annotation(
                             x=center_lon,
                             y=center_lat,
@@ -218,6 +240,8 @@ def create_floor_plan_figure(floor, gateways=None, rooms=None, for_click=False, 
                         lats = [c[1] for c in coords]
                         all_x.extend(lons)
                         all_y.extend(lats)
+                        if rotation_angle != 0 and rotation_center:
+                            lons, lats = rotate_points(lons, lats, rotation_angle, rotation_center[0], rotation_center[1])
                         wall_type = props.get('subType', 'inner')
                         line_width = 2 if wall_type == 'outer' else 1
                         
@@ -238,7 +262,6 @@ def create_floor_plan_figure(floor, gateways=None, rooms=None, for_click=False, 
         min_x, max_x = min(all_x), max(all_x)
         min_y, max_y = min(all_y), max(all_y)
         
-        # Create a grid of invisible points for click detection
         grid_x = np.linspace(min_x, max_x, 20)
         grid_y = np.linspace(min_y, max_y, 20)
         click_x = []
@@ -247,6 +270,9 @@ def create_floor_plan_figure(floor, gateways=None, rooms=None, for_click=False, 
             for y in grid_y:
                 click_x.append(x)
                 click_y.append(y)
+        
+        if rotation_angle != 0 and rotation_center:
+            click_x, click_y = rotate_points(click_x, click_y, rotation_angle, rotation_center[0], rotation_center[1])
         
         fig.add_trace(go.Scatter(
             x=click_x,
@@ -278,9 +304,13 @@ def create_floor_plan_figure(floor, gateways=None, rooms=None, for_click=False, 
                 color = status_colors.get(status, '#2e5cbf')
                 status_label = status_labels.get(status, 'Unknown')
                 
+                gw_lon, gw_lat = gw.longitude, gw.latitude
+                if rotation_angle != 0 and rotation_center:
+                    gw_lon, gw_lat = rotate_point(gw_lon, gw_lat, rotation_angle, rotation_center[0], rotation_center[1])
+                
                 fig.add_trace(go.Scatter(
-                    x=[gw.longitude],
-                    y=[gw.latitude],
+                    x=[gw_lon],
+                    y=[gw_lat],
                     mode='markers+text',
                     marker=dict(symbol='square', size=12, color=color),
                     text=[gw.name],
@@ -294,9 +324,13 @@ def create_floor_plan_figure(floor, gateways=None, rooms=None, for_click=False, 
                 color = status_colors.get(status, '#2e5cbf')
                 status_label = status_labels.get(status, 'Unknown')
                 
+                gw_x, gw_y = gw.x_position, gw.y_position
+                if rotation_angle != 0 and rotation_center:
+                    gw_x, gw_y = rotate_point(gw_x, gw_y, rotation_angle, rotation_center[0], rotation_center[1])
+                
                 fig.add_trace(go.Scatter(
-                    x=[gw.x_position],
-                    y=[gw.y_position],
+                    x=[gw_x],
+                    y=[gw_y],
                     mode='markers+text',
                     marker=dict(symbol='square', size=12, color=color),
                     text=[gw.name],
@@ -634,7 +668,8 @@ def render():
             st.markdown("#### Floor Plan - Click to Place Gateway")
             st.caption("👆 **Click on the floor plan** to select the exact gateway position, or use the options below.")
             
-            fig = create_floor_plan_figure(selected_floor, existing_gateways, rooms, for_click=True, gateway_statuses=gateway_statuses)
+            rotation_angle = render_rotation_controls("gateways")
+            fig = create_floor_plan_figure(selected_floor, existing_gateways, rooms, for_click=True, gateway_statuses=gateway_statuses, rotation_angle=rotation_angle)
             
             # Use plotly_events to capture click position
             # override_height is required for reliable click detection
@@ -645,7 +680,26 @@ def render():
                 clicked_x = click_data[0].get('x')
                 clicked_y = click_data[0].get('y')
                 if clicked_x is not None and clicked_y is not None:
-                    # Store clicked position in session state with floor-scoped keys
+                    if rotation_angle != 0:
+                        if selected_floor.floor_plan_geojson:
+                            try:
+                                gj = json.loads(selected_floor.floor_plan_geojson)
+                                all_cx, all_cy = [], []
+                                for feat in gj.get('features', []):
+                                    g = feat.get('geometry', {})
+                                    if g.get('type') == 'Polygon':
+                                        for c in g.get('coordinates', [[]])[0]:
+                                            all_cx.append(c[0])
+                                            all_cy.append(c[1])
+                                    elif g.get('type') == 'LineString':
+                                        for c in g.get('coordinates', []):
+                                            all_cx.append(c[0])
+                                            all_cy.append(c[1])
+                                if all_cx and all_cy:
+                                    rc = ((min(all_cx)+max(all_cx))/2, (min(all_cy)+max(all_cy))/2)
+                                    clicked_x, clicked_y = rotate_point(clicked_x, clicked_y, -rotation_angle, rc[0], rc[1])
+                            except:
+                                pass
                     st.session_state['gw_clicked_x'] = clicked_x
                     st.session_state['gw_clicked_y'] = clicked_y
                     st.session_state['gw_has_clicked'] = True

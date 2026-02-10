@@ -4,7 +4,8 @@ from utils.triangulation import GatewayReading, trilaterate_2d, calculate_veloci
 from utils.signal_processor import get_signal_processor
 from utils.geojson_renderer import (
     create_floor_plan_figure, render_zone_polygon, render_gateways,
-    latlon_to_meters as shared_latlon_to_meters, geojson_to_polygon_coords
+    latlon_to_meters as shared_latlon_to_meters, geojson_to_polygon_coords,
+    rotate_points, rotate_point, render_rotation_controls, get_rotation_center
 )
 from datetime import datetime, timedelta
 from io import BytesIO
@@ -127,7 +128,7 @@ def render_dxf_floor_plan(fig, floor):
         return False
 
 
-def render_geojson_floor_plan(fig, floor):
+def render_geojson_floor_plan(fig, floor, rotation_angle=0, rotation_center=None):
     """Render GeoJSON floor plan as Plotly traces in meter coordinates"""
     if not floor.floor_plan_geojson or not floor.origin_lat or not floor.origin_lon:
         return False
@@ -154,6 +155,9 @@ def render_geojson_floor_plan(fig, floor):
                         x, y = latlon_to_meters(lat, lon, floor.origin_lat, floor.origin_lon)
                         xs.append(x)
                         ys.append(y)
+                    
+                    if rotation_angle != 0 and rotation_center:
+                        xs, ys = rotate_points(xs, ys, rotation_angle, rotation_center[0], rotation_center[1])
                     
                     if geom_type == 'room':
                         fill_color = 'rgba(46, 92, 191, 0.15)'
@@ -204,6 +208,9 @@ def render_geojson_floor_plan(fig, floor):
                                 xs.append(x)
                                 ys.append(y)
                             
+                            if rotation_angle != 0 and rotation_center:
+                                xs, ys = rotate_points(xs, ys, rotation_angle, rotation_center[0], rotation_center[1])
+                            
                             if geom_type == 'building':
                                 fill_color = 'rgba(200, 200, 200, 0.15)'
                                 line_color = '#555'
@@ -236,6 +243,9 @@ def render_geojson_floor_plan(fig, floor):
                         xs.append(x)
                         ys.append(y)
                     
+                    if rotation_angle != 0 and rotation_center:
+                        xs, ys = rotate_points(xs, ys, rotation_angle, rotation_center[0], rotation_center[1])
+                    
                     wall_type = props.get('subType', 'inner')
                     line_width = 2 if wall_type == 'outer' else 1
                     
@@ -254,13 +264,16 @@ def render_geojson_floor_plan(fig, floor):
         return False
 
 
-def create_floor_plan_base(floor):
+def create_floor_plan_base(floor, rotation_angle=0, rotation_center=None):
     """Create base figure with floor plan image or GeoJSON if available"""
     fig = go.Figure()
     
+    if rotation_angle != 0 and rotation_center is None:
+        rotation_center = get_rotation_center(floor)
+    
     has_floor_plan = False
     
-    if floor.floor_plan_image:
+    if floor.floor_plan_image and rotation_angle == 0:
         try:
             image = Image.open(BytesIO(floor.floor_plan_image))
             buffered = BytesIO()
@@ -286,7 +299,7 @@ def create_floor_plan_base(floor):
             pass
     
     if not has_floor_plan and floor.floor_plan_geojson:
-        has_floor_plan = render_geojson_floor_plan(fig, floor)
+        has_floor_plan = render_geojson_floor_plan(fig, floor, rotation_angle, rotation_center)
     
     if not has_floor_plan and floor.floor_plan_type == 'dxf' and floor.floor_plan_geojson:
         has_floor_plan = render_dxf_floor_plan(fig, floor)
@@ -306,6 +319,22 @@ def create_floor_plan_base(floor):
     else:
         x_range = [0, floor.width_meters or 50]
         y_range = [0, floor.height_meters or 50]
+    
+    if rotation_angle != 0 and rotation_center:
+        corners = [
+            (x_range[0], y_range[0]),
+            (x_range[1], y_range[0]),
+            (x_range[1], y_range[1]),
+            (x_range[0], y_range[1])
+        ]
+        rxs, rys = [], []
+        for cx, cy in corners:
+            rx, ry = rotate_point(cx, cy, rotation_angle, rotation_center[0], rotation_center[1])
+            rxs.append(rx)
+            rys.append(ry)
+        margin = max(x_range[1] - x_range[0], y_range[1] - y_range[0]) * 0.05
+        x_range = [min(rxs) - margin, max(rxs) + margin]
+        y_range = [min(rys) - margin, max(rys) + margin]
     
     fig.update_layout(
         xaxis=dict(
@@ -336,7 +365,7 @@ def create_floor_plan_base(floor):
     return fig, has_floor_plan
 
 
-def add_gateways_to_figure(fig, gateways_data):
+def add_gateways_to_figure(fig, gateways_data, rotation_angle=0, rotation_center=None):
     """Add gateway markers to the figure with status-based colors"""
     status_colors = {
         'installed': '#2e5cbf',
@@ -354,9 +383,13 @@ def add_gateways_to_figure(fig, gateways_data):
         color = status_colors.get(status, '#2e5cbf')
         status_label = status_labels.get(status, 'Unknown')
         
+        gx, gy = gw['x'], gw['y']
+        if rotation_angle != 0 and rotation_center:
+            gx, gy = rotate_point(gx, gy, rotation_angle, rotation_center[0], rotation_center[1])
+        
         fig.add_trace(go.Scatter(
-            x=[gw['x']],
-            y=[gw['y']],
+            x=[gx],
+            y=[gy],
             mode='markers+text',
             marker=dict(size=18, color=color, symbol='square', 
                        line=dict(width=2, color='white')),
@@ -369,10 +402,10 @@ def add_gateways_to_figure(fig, gateways_data):
         ))
 
 
-def create_current_location_figure(floor, positions_data, gateways_data, beacon_info):
+def create_current_location_figure(floor, positions_data, gateways_data, beacon_info, rotation_angle=0, rotation_center=None):
     """Create figure showing current beacon locations"""
-    fig, has_image = create_floor_plan_base(floor)
-    add_gateways_to_figure(fig, gateways_data)
+    fig, has_image = create_floor_plan_base(floor, rotation_angle, rotation_center)
+    add_gateways_to_figure(fig, gateways_data, rotation_angle, rotation_center)
     
     colors = ['#e63946', '#2a9d8f', '#e76f51', '#9b59b6', '#3498db', '#f39c12', '#1abc9c', '#e74c3c']
     
@@ -384,9 +417,13 @@ def create_current_location_figure(floor, positions_data, gateways_data, beacon_
         latest = pos_list[-1]
         info = beacon_info.get(beacon_name, {})
         
+        bx, by = latest['x'], latest['y']
+        if rotation_angle != 0 and rotation_center:
+            bx, by = rotate_point(bx, by, rotation_angle, rotation_center[0], rotation_center[1])
+        
         fig.add_trace(go.Scatter(
-            x=[latest['x']],
-            y=[latest['y']],
+            x=[bx],
+            y=[by],
             mode='markers',
             marker=dict(size=16, color=color, symbol='circle',
                        line=dict(width=2, color='white')),
@@ -399,10 +436,10 @@ def create_current_location_figure(floor, positions_data, gateways_data, beacon_
     return fig
 
 
-def create_spaghetti_figure(floor, positions_data, gateways_data, beacon_info):
+def create_spaghetti_figure(floor, positions_data, gateways_data, beacon_info, rotation_angle=0, rotation_center=None):
     """Create spaghetti map showing movement trails"""
-    fig, has_image = create_floor_plan_base(floor)
-    add_gateways_to_figure(fig, gateways_data)
+    fig, has_image = create_floor_plan_base(floor, rotation_angle, rotation_center)
+    add_gateways_to_figure(fig, gateways_data, rotation_angle, rotation_center)
     
     colors = ['#e63946', '#2a9d8f', '#e76f51', '#9b59b6', '#3498db', '#f39c12', '#1abc9c', '#e74c3c']
     
@@ -415,6 +452,9 @@ def create_spaghetti_figure(floor, positions_data, gateways_data, beacon_info):
         
         trail_x = [p['x'] for p in pos_list]
         trail_y = [p['y'] for p in pos_list]
+        
+        if rotation_angle != 0 and rotation_center:
+            trail_x, trail_y = rotate_points(trail_x, trail_y, rotation_angle, rotation_center[0], rotation_center[1])
         
         fig.add_trace(go.Scatter(
             x=trail_x,
@@ -455,9 +495,9 @@ def create_spaghetti_figure(floor, positions_data, gateways_data, beacon_info):
     return fig
 
 
-def create_heatmap_figure(floor, positions_data, gateways_data):
+def create_heatmap_figure(floor, positions_data, gateways_data, rotation_angle=0, rotation_center=None):
     """Create heatmap showing dwell time density"""
-    fig, has_image = create_floor_plan_base(floor)
+    fig, has_image = create_floor_plan_base(floor, rotation_angle, rotation_center)
     
     all_x = []
     all_y = []
@@ -499,7 +539,7 @@ def create_heatmap_figure(floor, positions_data, gateways_data):
             zsmooth='best'
         ))
     
-    add_gateways_to_figure(fig, gateways_data)
+    add_gateways_to_figure(fig, gateways_data, rotation_angle, rotation_center)
     
     fig.update_layout(title=dict(text="Heatmap - Dwell Time Density", x=0.5, font=dict(size=16)))
     return fig
@@ -580,13 +620,16 @@ def render_chart_fragment():
         
         st.subheader(f"{floor.name or f'Floor {floor.floor_number}'}")
         
+        rotation_angle = params.get('rotation_angle', 0)
+        rotation_center = get_rotation_center(floor) if rotation_angle != 0 else None
+        
         view_mode = params['view_mode']
         if view_mode == "Current Location":
-            fig = create_current_location_figure(floor, positions_data, gateways_data, beacon_info)
+            fig = create_current_location_figure(floor, positions_data, gateways_data, beacon_info, rotation_angle, rotation_center)
         elif view_mode == "Spaghetti Map":
-            fig = create_spaghetti_figure(floor, positions_data, gateways_data, beacon_info)
+            fig = create_spaghetti_figure(floor, positions_data, gateways_data, beacon_info, rotation_angle, rotation_center)
         else:
-            fig = create_heatmap_figure(floor, positions_data, gateways_data)
+            fig = create_heatmap_figure(floor, positions_data, gateways_data, rotation_angle, rotation_center)
         
         st.plotly_chart(fig, use_container_width=True, key="floor_plan_chart")
         
@@ -710,6 +753,8 @@ def render():
         if not floor.floor_plan_image and not floor.floor_plan_geojson:
             st.warning("No floor plan uploaded for this floor.")
         
+        rotation_angle = render_rotation_controls("live_tracking")
+        
         resource_types = list(set([b.resource_type for b in all_beacons if b.resource_type]))
         resource_types.sort()
         
@@ -734,7 +779,8 @@ def render():
             'floor_id': selected_floor_id,
             'beacon_ids': selected_beacon_ids,
             'view_mode': view_mode,
-            'time_minutes': time_minutes
+            'time_minutes': time_minutes,
+            'rotation_angle': rotation_angle
         }
         
         auto_refresh = st.session_state.get('auto_refresh', False)

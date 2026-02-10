@@ -3,7 +3,8 @@ import json
 from database import get_db_session, Building, Floor, AlertZone
 from utils.geojson_renderer import (
     create_floor_plan_figure, render_zone_polygon, extract_rooms_from_geojson,
-    find_nearest_room_corner, polygon_to_geojson, geojson_to_polygon_coords
+    find_nearest_room_corner, polygon_to_geojson, geojson_to_polygon_coords,
+    render_rotation_controls, get_rotation_center, rotate_point
 )
 import plotly.graph_objects as go
 
@@ -261,7 +262,9 @@ def render_alert_zone_form(session, floor, coords, zone_type, source_rooms=None)
 def render_floor_plan_with_alert_zones(session, floor):
     st.subheader(f"Floor Plan: {floor.name or f'Level {floor.floor_number}'}")
     
-    fig, has_floor_plan = create_floor_plan_figure(floor)
+    rotation_angle = render_rotation_controls("alert_zones")
+    rot_center = get_rotation_center(floor) if rotation_angle != 0 else None
+    fig, has_floor_plan = create_floor_plan_figure(floor, rotation_angle=rotation_angle, rotation_center=rot_center)
     
     alert_zones = session.query(AlertZone).filter(
         AlertZone.floor_id == floor.id,
@@ -273,7 +276,8 @@ def render_floor_plan_with_alert_zones(session, floor):
             geojson_feature = json.loads(az.geojson)
             coords = geojson_to_polygon_coords(geojson_feature)
             if coords:
-                render_zone_polygon(fig, coords, az.name, color=az.color, opacity=0.35)
+                render_zone_polygon(fig, coords, az.name, color=az.color, opacity=0.35,
+                                   rotation_angle=rotation_angle, rotation_center=rot_center)
         except:
             pass
     

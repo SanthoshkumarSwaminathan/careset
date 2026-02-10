@@ -9,6 +9,7 @@ from PIL import Image
 from database.models import (
     get_db_session, Building, Floor, Gateway, GatewayPlan, PlannedGateway, CoverageZone
 )
+from utils.geojson_renderer import rotate_points, rotate_point, render_rotation_controls, get_rotation_center
 
 
 def latlon_to_meters(lat, lon, origin_lat, origin_lon):
@@ -85,7 +86,7 @@ def render_dxf_floor_plan(fig, floor):
         return False
 
 
-def render_polygon_ring(fig, ring_coords, floor, props, is_building=False):
+def render_polygon_ring(fig, ring_coords, floor, props, is_building=False, rotation_angle=0, rotation_center=None):
     """Render a single polygon ring (exterior or interior)"""
     if not ring_coords:
         return
@@ -101,6 +102,9 @@ def render_polygon_ring(fig, ring_coords, floor, props, is_building=False):
     
     if not xs:
         return
+    
+    if rotation_angle != 0 and rotation_center:
+        xs, ys = rotate_points(xs, ys, rotation_angle, rotation_center[0], rotation_center[1])
     
     name = props.get('name', '')
     geom_type = props.get('geomType', '')
@@ -142,7 +146,7 @@ def render_polygon_ring(fig, ring_coords, floor, props, is_building=False):
         )
 
 
-def render_geojson_floor_plan(fig, floor):
+def render_geojson_floor_plan(fig, floor, rotation_angle=0, rotation_center=None):
     """Render GeoJSON floor plan as Plotly traces in meter coordinates.
     
     Handles all geometry types: Point, LineString, Polygon, MultiPolygon, etc.
@@ -163,14 +167,14 @@ def render_geojson_floor_plan(fig, floor):
             if geometry_type == 'Polygon':
                 rings = geom.get('coordinates', [])
                 if rings:
-                    render_polygon_ring(fig, rings[0], floor, props)
+                    render_polygon_ring(fig, rings[0], floor, props, rotation_angle=rotation_angle, rotation_center=rotation_center)
                     rendered_any = True
             
             elif geometry_type == 'MultiPolygon':
                 polygons = geom.get('coordinates', [])
                 for polygon in polygons:
                     if polygon:
-                        render_polygon_ring(fig, polygon[0], floor, props, is_building=True)
+                        render_polygon_ring(fig, polygon[0], floor, props, is_building=True, rotation_angle=rotation_angle, rotation_center=rotation_center)
                         rendered_any = True
             
             elif geometry_type == 'LineString':
@@ -184,6 +188,9 @@ def render_geojson_floor_plan(fig, floor):
                             x, y = latlon_to_meters(lat, lon, floor.origin_lat, floor.origin_lon)
                             xs.append(x)
                             ys.append(y)
+                    
+                    if rotation_angle != 0 and rotation_center:
+                        xs, ys = rotate_points(xs, ys, rotation_angle, rotation_center[0], rotation_center[1])
                     
                     if xs:
                         wall_type = props.get('subType', 'inner')
@@ -212,6 +219,9 @@ def render_geojson_floor_plan(fig, floor):
                                 xs.append(x)
                                 ys.append(y)
                         
+                        if rotation_angle != 0 and rotation_center:
+                            xs, ys = rotate_points(xs, ys, rotation_angle, rotation_center[0], rotation_center[1])
+                        
                         if xs:
                             fig.add_trace(go.Scatter(
                                 x=xs,
@@ -228,13 +238,13 @@ def render_geojson_floor_plan(fig, floor):
         return False
 
 
-def create_floor_plan_figure(floor):
+def create_floor_plan_figure(floor, rotation_angle=0, rotation_center=None):
     """Create base figure with floor plan image or GeoJSON/DXF if available"""
     fig = go.Figure()
     
     has_floor_plan = False
     
-    if floor.floor_plan_image:
+    if floor.floor_plan_image and rotation_angle == 0:
         try:
             image = Image.open(BytesIO(floor.floor_plan_image))
             buffered = BytesIO()
@@ -263,7 +273,7 @@ def create_floor_plan_figure(floor):
         has_floor_plan = render_dxf_floor_plan(fig, floor)
     
     if not has_floor_plan and floor.floor_plan_geojson:
-        has_floor_plan = render_geojson_floor_plan(fig, floor)
+        has_floor_plan = render_geojson_floor_plan(fig, floor, rotation_angle=rotation_angle, rotation_center=rotation_center)
     
     return fig, has_floor_plan
 
@@ -1163,7 +1173,9 @@ def render_gateway_planning():
                 floor_width = selected_floor.width_meters
                 floor_height = selected_floor.height_meters
                 
-                fig, has_floor_plan = create_floor_plan_figure(selected_floor)
+                rotation_angle = render_rotation_controls("gateway_planning")
+                rot_center = get_rotation_center(selected_floor) if rotation_angle != 0 else None
+                fig, has_floor_plan = create_floor_plan_figure(selected_floor, rotation_angle=rotation_angle, rotation_center=rot_center)
                 
                 if not has_floor_plan:
                     fig.add_shape(
@@ -1189,6 +1201,9 @@ def render_gateway_planning():
                             if xs[0] != xs[-1] or ys[0] != ys[-1]:
                                 xs.append(xs[0])
                                 ys.append(ys[0])
+                            
+                            if rotation_angle != 0 and rot_center:
+                                xs, ys = rotate_points(xs, ys, rotation_angle, rot_center[0], rot_center[1])
                             
                             zone_color = cz.color or '#2e5cbf'
                             r, g, b = int(zone_color[1:3], 16), int(zone_color[3:5], 16), int(zone_color[5:7], 16)
@@ -1220,10 +1235,13 @@ def render_gateway_planning():
                         })
                 
                 for gw in planned_gateways:
+                    gw_x, gw_y = gw['x'], gw['y']
+                    if rotation_angle != 0 and rot_center:
+                        gw_x, gw_y = rotate_point(gw_x, gw_y, rotation_angle, rot_center[0], rot_center[1])
                     theta = np.linspace(0, 2*np.pi, 50)
                     r = effective_signal_range
-                    x_circle = gw['x'] + r * np.cos(theta)
-                    y_circle = gw['y'] + r * np.sin(theta)
+                    x_circle = gw_x + r * np.cos(theta)
+                    y_circle = gw_y + r * np.sin(theta)
                     
                     color = 'rgba(0, 142, 211, 0.15)' if not gw['is_installed'] else 'rgba(46, 191, 92, 0.15)'
                     
@@ -1240,23 +1258,33 @@ def render_gateway_planning():
                     ))
                 
                 if planned_gateways:
-                    fig.add_trace(go.Scatter(
-                        x=[gw['x'] for gw in planned_gateways if not gw['is_installed']],
-                        y=[gw['y'] for gw in planned_gateways if not gw['is_installed']],
-                        mode='markers+text',
-                        marker=dict(size=20, color='#008ed3', symbol='diamond'),
-                        text=[gw['name'] for gw in planned_gateways if not gw['is_installed']],
-                        textposition='top center',
-                        textfont=dict(size=10),
-                        name='Planned Gateways',
-                        hovertemplate='<b>%{text}</b><br>Position: (%{x:.1f}m, %{y:.1f}m)<extra></extra>'
-                    ))
+                    not_installed = [gw for gw in planned_gateways if not gw['is_installed']]
+                    if not_installed:
+                        ni_xs = [gw['x'] for gw in not_installed]
+                        ni_ys = [gw['y'] for gw in not_installed]
+                        if rotation_angle != 0 and rot_center:
+                            ni_xs, ni_ys = rotate_points(ni_xs, ni_ys, rotation_angle, rot_center[0], rot_center[1])
+                        fig.add_trace(go.Scatter(
+                            x=ni_xs,
+                            y=ni_ys,
+                            mode='markers+text',
+                            marker=dict(size=20, color='#008ed3', symbol='diamond'),
+                            text=[gw['name'] for gw in not_installed],
+                            textposition='top center',
+                            textfont=dict(size=10),
+                            name='Planned Gateways',
+                            hovertemplate='<b>%{text}</b><br>Position: (%{x:.1f}m, %{y:.1f}m)<extra></extra>'
+                        ))
                     
                     installed = [gw for gw in planned_gateways if gw['is_installed']]
                     if installed:
+                        inst_xs = [gw['x'] for gw in installed]
+                        inst_ys = [gw['y'] for gw in installed]
+                        if rotation_angle != 0 and rot_center:
+                            inst_xs, inst_ys = rotate_points(inst_xs, inst_ys, rotation_angle, rot_center[0], rot_center[1])
                         fig.add_trace(go.Scatter(
-                            x=[gw['x'] for gw in installed],
-                            y=[gw['y'] for gw in installed],
+                            x=inst_xs,
+                            y=inst_ys,
                             mode='markers+text',
                             marker=dict(size=20, color='#2ebf5c', symbol='diamond'),
                             text=[gw['name'] for gw in installed],
@@ -1272,9 +1300,13 @@ def render_gateway_planning():
                 ).all()
                 
                 if existing_gateways:
+                    eg_xs = [float(gw.x_position) for gw in existing_gateways]
+                    eg_ys = [float(gw.y_position) for gw in existing_gateways]
+                    if rotation_angle != 0 and rot_center:
+                        eg_xs, eg_ys = rotate_points(eg_xs, eg_ys, rotation_angle, rot_center[0], rot_center[1])
                     fig.add_trace(go.Scatter(
-                        x=[gw.x_position for gw in existing_gateways],
-                        y=[gw.y_position for gw in existing_gateways],
+                        x=eg_xs,
+                        y=eg_ys,
                         mode='markers+text',
                         marker=dict(size=16, color='#ff6b35', symbol='square'),
                         text=[gw.name for gw in existing_gateways],
@@ -1285,7 +1317,12 @@ def render_gateway_planning():
                     ))
                 
                 # Use focus area from database if set, otherwise show full floor
-                if selected_floor.focus_min_x is not None:
+                if rotation_angle != 0 and rot_center:
+                    from utils.geojson_renderer import _compute_rotated_ranges
+                    x_range_rot, y_range_rot = _compute_rotated_ranges(selected_floor, rotation_angle, rot_center)
+                    x_range = list(x_range_rot)
+                    y_range = list(y_range_rot)
+                elif selected_floor.focus_min_x is not None:
                     x_range = [selected_floor.focus_min_x - 1, selected_floor.focus_max_x + 1]
                     y_range = [selected_floor.focus_min_y - 1, selected_floor.focus_max_y + 1]
                 else:
