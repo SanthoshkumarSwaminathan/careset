@@ -893,35 +893,118 @@ def render():
                 
                 status_icon = "🟢" if gw.is_active else "🔴"
                 
-                with st.expander(f"{status_icon} {gw.name} ({gw.mac_address})", expanded=False):
-                    col1, col2, col3 = st.columns([2, 2, 1])
-                    
-                    with col1:
-                        st.write(f"**Building:** {building.name if building else 'Unknown'}")
-                        st.write(f"**Floor:** {floor.name if floor else 'Unknown'}")
-                        z_height = gw.z_position if gw.z_position else 2.5
-                        st.write(f"**Position:** ({gw.x_position:.1f}m, {gw.y_position:.1f}m, H: {z_height:.1f}m)")
-                        if gw.latitude and gw.longitude:
-                            st.write(f"**GPS:** {gw.latitude:.6f}, {gw.longitude:.6f}")
-                        if gw.wifi_ssid:
-                            st.write(f"**WiFi:** {gw.wifi_ssid}")
-                    
-                    with col2:
-                        st.write(f"**MQTT Topic:** {gw.mqtt_topic or 'Default'}")
-                        st.write(f"**Calibration:** {gw.signal_strength_calibration} dBm")
-                        st.write(f"**Path Loss:** {gw.path_loss_exponent}")
-                        if gw.description:
-                            st.write(f"**Description:** {gw.description}")
-                    
-                    with col3:
-                        if st.button("Toggle Active", key=f"toggle_gw_{gw.id}"):
-                            gw.is_active = not gw.is_active
-                            session.commit()
-                            st.rerun()
+                is_editing = st.session_state.get(f'editing_gw_{gw.id}', False)
+                
+                with st.expander(f"{status_icon} {gw.name} ({gw.mac_address})", expanded=is_editing):
+                    if is_editing:
+                        all_buildings = session.query(Building).order_by(Building.name).all()
+                        all_floors_list = []
+                        floor_map = {}
+                        for b in all_buildings:
+                            b_floors = session.query(Floor).filter(Floor.building_id == b.id).order_by(Floor.floor_number).all()
+                            for f in b_floors:
+                                label = f"{b.name} - {f.name or 'Floor ' + str(f.floor_number)}"
+                                all_floors_list.append(label)
+                                floor_map[label] = (b.id, f.id)
                         
-                        if st.button("🗑️ Delete", key=f"del_gw_{gw.id}", type="secondary"):
-                            st.session_state['pending_delete_gw_id'] = gw.id
-                            st.session_state['pending_delete_gw_name'] = gw.name
+                        current_floor_idx = 0
+                        for i, label in enumerate(all_floors_list):
+                            if floor_map[label][1] == gw.floor_id:
+                                current_floor_idx = i
+                                break
+                        
+                        with st.form(f"edit_gw_form_{gw.id}"):
+                            st.subheader("Edit Gateway")
+                            edit_col1, edit_col2 = st.columns(2)
+                            with edit_col1:
+                                edit_name = st.text_input("Name", value=gw.name, key=f"edit_name_{gw.id}")
+                                edit_mac = st.text_input("MAC Address", value=gw.mac_address, key=f"edit_mac_{gw.id}")
+                                edit_description = st.text_area("Description", value=gw.description or "", key=f"edit_desc_{gw.id}")
+                                edit_wifi = st.text_input("WiFi SSID", value=gw.wifi_ssid or "", key=f"edit_wifi_{gw.id}")
+                                edit_mqtt = st.text_input("MQTT Topic", value=gw.mqtt_topic or "", key=f"edit_mqtt_{gw.id}")
+                            with edit_col2:
+                                if all_floors_list:
+                                    edit_floor_label = st.selectbox("Building / Floor", options=all_floors_list, index=current_floor_idx, key=f"edit_floor_{gw.id}")
+                                else:
+                                    edit_floor_label = None
+                                    st.info("No floors available")
+                                edit_cal = st.number_input("Signal Calibration (dBm)", min_value=-100, max_value=0, value=int(gw.signal_strength_calibration or -59), key=f"edit_cal_{gw.id}")
+                                edit_ple = st.number_input("Path Loss Exponent", min_value=1.0, max_value=6.0, value=float(gw.path_loss_exponent or 2.0), step=0.1, key=f"edit_ple_{gw.id}")
+                                edit_x = st.number_input("X Position (m)", value=float(gw.x_position or 0.0), step=0.1, key=f"edit_x_{gw.id}")
+                                edit_y = st.number_input("Y Position (m)", value=float(gw.y_position or 0.0), step=0.1, key=f"edit_y_{gw.id}")
+                                edit_z = st.number_input("Z Position / Height (m)", value=float(gw.z_position if gw.z_position is not None else 2.5), step=0.1, key=f"edit_z_{gw.id}")
+                            
+                            btn_col1, btn_col2, _ = st.columns([1, 1, 4])
+                            with btn_col1:
+                                save_clicked = st.form_submit_button("Save", type="primary")
+                            with btn_col2:
+                                cancel_clicked = st.form_submit_button("Cancel")
+                            
+                            if save_clicked:
+                                if not edit_name.strip():
+                                    st.error("Name is required.")
+                                elif not validate_mac_address(edit_mac.strip()):
+                                    st.error("Invalid MAC address format. Use XX:XX:XX:XX:XX:XX")
+                                else:
+                                    dup = session.query(Gateway).filter(
+                                        Gateway.mac_address == edit_mac.strip().upper(),
+                                        Gateway.id != gw.id
+                                    ).first()
+                                    if dup:
+                                        st.error("Another gateway with this MAC address already exists.")
+                                    else:
+                                        gw.name = edit_name.strip()
+                                        gw.mac_address = edit_mac.strip().upper()
+                                        gw.description = edit_description.strip() or None
+                                        gw.wifi_ssid = edit_wifi.strip() or None
+                                        gw.mqtt_topic = edit_mqtt.strip() or None
+                                        gw.signal_strength_calibration = float(edit_cal)
+                                        gw.path_loss_exponent = float(edit_ple)
+                                        gw.x_position = float(edit_x)
+                                        gw.y_position = float(edit_y)
+                                        gw.z_position = float(edit_z)
+                                        if edit_floor_label and edit_floor_label in floor_map:
+                                            gw.building_id = floor_map[edit_floor_label][0]
+                                            gw.floor_id = floor_map[edit_floor_label][1]
+                                        session.commit()
+                                        st.session_state.pop(f'editing_gw_{gw.id}', None)
+                                        set_success_and_rerun(f"Gateway '{edit_name.strip()}' updated successfully!")
+                            
+                            if cancel_clicked:
+                                st.session_state.pop(f'editing_gw_{gw.id}', None)
+                                st.rerun()
+                    else:
+                        col1, col2, col3 = st.columns([2, 2, 1])
+                        
+                        with col1:
+                            st.write(f"**Building:** {building.name if building else 'Unknown'}")
+                            st.write(f"**Floor:** {floor.name if floor else 'Unknown'}")
+                            z_height = gw.z_position if gw.z_position else 2.5
+                            st.write(f"**Position:** ({gw.x_position:.1f}m, {gw.y_position:.1f}m, H: {z_height:.1f}m)")
+                            if gw.latitude and gw.longitude:
+                                st.write(f"**GPS:** {gw.latitude:.6f}, {gw.longitude:.6f}")
+                            if gw.wifi_ssid:
+                                st.write(f"**WiFi:** {gw.wifi_ssid}")
+                        
+                        with col2:
+                            st.write(f"**MQTT Topic:** {gw.mqtt_topic or 'Default'}")
+                            st.write(f"**Calibration:** {gw.signal_strength_calibration} dBm")
+                            st.write(f"**Path Loss:** {gw.path_loss_exponent}")
+                            if gw.description:
+                                st.write(f"**Description:** {gw.description}")
+                        
+                        with col3:
+                            if st.button("✏️ Edit", key=f"edit_gw_{gw.id}"):
+                                st.session_state[f'editing_gw_{gw.id}'] = True
+                                st.rerun()
+                            if st.button("Toggle Active", key=f"toggle_gw_{gw.id}"):
+                                gw.is_active = not gw.is_active
+                                session.commit()
+                                st.rerun()
+                            
+                            if st.button("🗑️ Delete", key=f"del_gw_{gw.id}", type="secondary"):
+                                st.session_state['pending_delete_gw_id'] = gw.id
+                                st.session_state['pending_delete_gw_name'] = gw.name
             
         # Show delete confirmation outside the gateway loop but inside gateways block
         if 'pending_delete_gw_id' in st.session_state:
