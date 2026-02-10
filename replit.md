@@ -34,6 +34,7 @@ The application uses a Streamlit-based interface.
     *   Utilizes Log-distance path loss model for RSSI to distance conversion.
     *   Employs Median RSSI filtering with IQR for robust signal aggregation.
     *   Applies Weighted trilateration, Kalman filtering, and Geometric intersection.
+    *   Supports Least Squares (ToA) linearized method from TR-2-2015 paper as alternative algorithm.
     *   Supports per-gateway calibration (`tx_power`, `path_loss_exponent`).
 *   **Floor Plan Support:**
     *   GeoJSON-only workflow for architectural vector files (simplified from previous multi-format support).
@@ -43,7 +44,7 @@ The application uses a Streamlit-based interface.
 *   **Security:** MQTT passwords are referenced by environment variables (e.g., `MQTT_PASSWORD`) and not stored in the database.
 *   **User Authentication:** Role-based access control with three levels:
     *   **Admin:** Full access to all pages including User Management.
-    *   **Operator:** Access to Dashboard, Live Monitoring, Gateways, Beacons, Buildings.
+    *   **Operator:** Access to Dashboard, Live Monitoring, Gateways, Beacons, Buildings, Signal Diagnostics.
     *   **Viewer:** Read-only access to Dashboard and Live Monitoring.
     *   Session management with 24-hour token expiry, SHA256 password hashing.
     *   Demo accounts: `admin/admin123` (admin), `demo/demo123` (operator).
@@ -55,6 +56,7 @@ The application uses a Streamlit-based interface.
 *   **MQTT Integration:** Connect to an MQTT broker for real-time RSSI signal reception.
 *   **Live Tracking:** Visualize beacon positions and movement vectors on floor plans.
 *   **Signal Monitor:** Tool for debugging and monitoring incoming signals.
+*   **Signal Diagnostics:** Real-time diagnostics page showing per-gateway RSSI values, calculated distances, weights, residuals, and position debug info. Includes calibration workflow and per-gateway TX Power/Path Loss tuning.
 *   **Historical Playback:** Replay beacon movement patterns.
 *   **Alert Zones:** Define geofencing zones with entry/exit/dwell time alerts. Supports polygon draw with room-snap functionality.
 *   **Zones & Alerts:** Define geofencing zones with configurable alerts and acknowledgment.

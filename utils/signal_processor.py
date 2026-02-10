@@ -8,7 +8,7 @@ import streamlit as st
 
 from database import get_db_session, Gateway, Beacon, RSSISignal, Position, MQTTConfig, Floor, Building
 from utils.mqtt_handler import MQTTHandler, MQTTMessage
-from utils.triangulation import GatewayReading, trilaterate_2d, calculate_velocity, filter_outlier_readings, smooth_position
+from utils.triangulation import GatewayReading, trilaterate_2d, calculate_velocity, filter_outlier_readings, smooth_position, ALGORITHM_WEIGHTED_LS
 from utils.mqtt_publisher import get_mqtt_publisher
 
 
@@ -124,6 +124,7 @@ class SignalProcessor:
         self._signal_window_seconds = 10.0  # Balanced: fast response while capturing enough signals
         self._rssi_smoothing_enabled = True
         self._position_smoothing_alpha = 0.4
+        self._positioning_algorithm = ALGORITHM_WEIGHTED_LS
         self._position_history: Dict[int, List[Tuple[float, float]]] = {}
         self._last_heartbeat: Optional[datetime] = None
         self._last_position_calc: Optional[datetime] = None
@@ -251,6 +252,7 @@ class SignalProcessor:
                     self._signal_window_seconds = getattr(mqtt_config, 'signal_window_seconds', 30.0) or 30.0
                     self._rssi_smoothing_enabled = getattr(mqtt_config, 'rssi_smoothing_enabled', True)
                     self._position_smoothing_alpha = getattr(mqtt_config, 'position_smoothing_alpha', 0.4) or 0.4
+                    self._positioning_algorithm = getattr(mqtt_config, 'positioning_algorithm', ALGORITHM_WEIGHTED_LS) or ALGORITHM_WEIGHTED_LS
             
             self._running = True
             self._last_heartbeat = datetime.utcnow()
@@ -503,7 +505,12 @@ class SignalProcessor:
                             print(f"[TRIANGULATION DEBUG] {beacon.name}: {len(readings)} gateways: {gw_info}")
                         
                         readings = filter_outlier_readings(readings)
-                        x, y, accuracy = trilaterate_2d(readings, beacon_id=beacon_id)
+                        x, y, accuracy = trilaterate_2d(
+                            readings,
+                            beacon_id=beacon_id,
+                            algorithm=self._positioning_algorithm,
+                            beacon_name=beacon.name or ""
+                        )
                         
                         # Debug: Log calculated position
                         if beacon:

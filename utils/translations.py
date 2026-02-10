@@ -18,6 +18,7 @@ TRANSLATIONS = {
         "nav_history": "History Playback",
         "nav_import_export": "Import/Export",
         "nav_signal_monitor": "Signal Monitor",
+        "nav_signal_diagnostics": "Signal Diagnostics",
         "nav_user_management": "User Management",
         
         # Dashboard
@@ -184,6 +185,7 @@ TRANSLATIONS = {
         "nav_history": "Verlaufswiedergabe",
         "nav_import_export": "Import/Export",
         "nav_signal_monitor": "Signalmonitor",
+        "nav_signal_diagnostics": "Signaldiagnose",
         "nav_user_management": "Benutzerverwaltung",
         
         # Dashboard
@@ -350,6 +352,7 @@ TRANSLATIONS = {
         "nav_history": "Historique",
         "nav_import_export": "Import/Export",
         "nav_signal_monitor": "Moniteur de signal",
+        "nav_signal_diagnostics": "Diagnostic des signaux",
         "nav_user_management": "Gestion des utilisateurs",
         
         # Dashboard
@@ -516,6 +519,7 @@ TRANSLATIONS = {
         "nav_history": "Odtwarzanie historii",
         "nav_import_export": "Import/Eksport",
         "nav_signal_monitor": "Monitor sygnału",
+        "nav_signal_diagnostics": "Diagnostyka sygnałów",
         "nav_user_management": "Zarządzanie użytkownikami",
         
         # Dashboard

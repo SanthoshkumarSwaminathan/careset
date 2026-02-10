@@ -916,6 +916,7 @@ PAGE_ACCESS_MAP = {
     "Beacons": "beacons",
     "MQTT Configuration": "mqtt",
     "Live Monitoring": "live_tracking",
+    "Signal Diagnostics": "signal_diagnostics",
     "User Management": "user_management"
 }
 
@@ -927,7 +928,8 @@ nav_items = [
     ("Gateways", "nav_gateways"),
     ("Beacons", "nav_beacons"),
     ("MQTT Configuration", "nav_mqtt"),
-    ("Live Monitoring", "nav_live_tracking")
+    ("Live Monitoring", "nav_live_tracking"),
+    ("Signal Diagnostics", "nav_signal_diagnostics")
 ]
 
 if current_user and current_user['role'] == 'admin':
@@ -999,6 +1001,9 @@ elif page == "MQTT Configuration":
 elif page == "Live Monitoring":
     from views import live_tracking
     live_tracking.render()
+elif page == "Signal Diagnostics":
+    from views import signal_diagnostics
+    signal_diagnostics.render()
 elif page == "User Management":
     from views import user_management
     user_management.render()

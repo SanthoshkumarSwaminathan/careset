@@ -257,9 +257,24 @@ def render():
         
         st.markdown("---")
         st.subheader("Processing Settings")
-        st.markdown("Configure position calculation speed and precision")
+        st.markdown("Configure position calculation speed, precision, and algorithm")
         
         with st.form("processing_settings"):
+            from utils.triangulation import ALGORITHM_OPTIONS, ALGORITHM_WEIGHTED_LS, ALGORITHM_LEAST_SQUARES_TOA
+            
+            algo_keys = list(ALGORITHM_OPTIONS.keys())
+            algo_labels = list(ALGORITHM_OPTIONS.values())
+            current_algo = getattr(existing_config, 'positioning_algorithm', ALGORITHM_WEIGHTED_LS) if existing_config else ALGORITHM_WEIGHTED_LS
+            algo_idx = algo_keys.index(current_algo) if current_algo in algo_keys else 0
+            
+            selected_algo = st.selectbox(
+                "Positioning Algorithm",
+                options=algo_keys,
+                index=algo_idx,
+                format_func=lambda x: ALGORITHM_OPTIONS[x],
+                help="Weighted Least Squares: traditional approach with signal-quality weighting. Least Squares (ToA): linearized method based on distance measurements, can be more accurate with good calibration."
+            )
+            
             col_ps1, col_ps2 = st.columns(2)
             
             with col_ps1:
@@ -311,6 +326,11 @@ def render():
                     existing_config.signal_window_seconds = signal_window
                     existing_config.rssi_smoothing_enabled = rssi_smoothing
                     existing_config.position_smoothing_alpha = position_alpha
+                    try:
+                        existing_config.positioning_algorithm = selected_algo
+                    except Exception:
+                        from sqlalchemy import text
+                        session.execute(text(f"UPDATE mqtt_config SET positioning_algorithm = '{selected_algo}' WHERE id = {existing_config.id}"))
                     session.commit()
                     
                     processor = get_signal_processor()

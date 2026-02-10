@@ -61,7 +61,7 @@ def ensure_demo_user():
                 full_name="Demo User",
                 role="operator",
                 is_active=True,
-                allowed_pages="dashboard,live_tracking,gateways,beacons,buildings"
+                allowed_pages="dashboard,live_tracking,gateways,beacons,buildings,signal_diagnostics"
             )
             session.add(demo_user)
             session.commit()
